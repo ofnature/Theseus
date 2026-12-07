@@ -96,6 +96,12 @@ public sealed class RunController : IDisposable
     private bool _planFromBeginning;
 
     /// <summary>
+    /// The duty Theseus was last asked to drive, and so the only one it may walk out of. Null
+    /// outside a duty and in one nobody started a run in.
+    /// </summary>
+    private DutyRunKey? _droveKey;
+
+    /// <summary>
     /// True once the solver has handed this run back. It does not get the run again in the same
     /// duty: the fallback exists for exactly this moment, and a solver that reassumed control would
     /// hand back again a second later, forever.
@@ -620,6 +626,11 @@ public sealed class RunController : IDisposable
         // A death seen before a fault or a stop is not this run's to answer for.
         _respawns.Reset();
 
+        // From here this duty is one Theseus was asked to drive, which is what makes it
+        // Theseus's to leave when it is cleared.
+        if (_lifecycle.IsInDuty)
+            _droveKey = _lifecycle.RunKey;
+
         if (BeginPlanning(fromBeginning))
             return;
 
@@ -783,6 +794,12 @@ public sealed class RunController : IDisposable
             _log($"Recording paused — left the duty ({_recorder.SampleCount} marks held).");
         }
 
+        // Run keys repeat — the same duty entered twice has the same one — so nothing keyed to
+        // a run may outlive the instance: not the claim on it, and not the route planned for it.
+        _droveKey = null;
+        _plannedFor = null;
+        _planned = null;
+
         Stop("Left the duty.");
     }
 
@@ -873,6 +890,17 @@ public sealed class RunController : IDisposable
             {
                 case FrontierStatus.Exhausted:
                     _exploring = false;
+
+                    // Out of places to go is not the duty being over. Leaving on it walked the
+                    // character out of dungeons it had not cleared — and out of ones it had not
+                    // started, when there was nothing to find behind the entrance barrier.
+                    if (_lifecycle.Phase != DutyPhase.Completed)
+                    {
+                        Fail($"{_frontier.Detail} The duty is not cleared, so this is as far as " +
+                             "exploring gets — staying in.");
+                        break;
+                    }
+
                     State = RunState.Exiting;
                     _leaveAtUtc = _world.UtcNow + LeaveDelay;
                     break;
@@ -1068,6 +1096,9 @@ public sealed class RunController : IDisposable
         if (!_config.LeaveWhenComplete || _world.UtcNow < _leaveAtUtc)
             return;
 
+        if (!MayLeave(_lifecycle.Phase, _lifecycle.RunKey, _droveKey))
+            return;
+
         if (!_world.CanLeaveDuty)
             return;
 
@@ -1160,6 +1191,13 @@ public sealed class RunController : IDisposable
         Start();
     }
 
+    /// <summary>
+    /// The one test for walking out of an instance: the game says the duty is cleared, and it is
+    /// the duty Theseus was asked to drive. Every path to the exit answers to it.
+    /// </summary>
+    internal static bool MayLeave(DutyPhase phase, DutyRunKey current, DutyRunKey? drove)
+        => phase == DutyPhase.Completed && drove == current;
+
     private void OnStepStarted(int stepIndex) => _mapper.Observe(stepIndex, _objectives.Read());
 
     private void OnDutyCompleted(DutyRunKey key)
@@ -1175,6 +1213,15 @@ public sealed class RunController : IDisposable
                  $"({_mapper.ObservedStepCount} steps" +
                  $"{(_mapper.ConflictCount > 0 ? $", {_mapper.ConflictCount} ambiguous" : string.Empty)})" +
                  $"{(path.IsObjectiveTagged ? " — fully tagged." : ", still incomplete.")}");
+        }
+
+        // The game reports "cleared" for content Theseus never touches: an ocean fishing voyage
+        // ending did, and Theseus left it eight seconds later with the results still up. Only a
+        // duty a run was started in is one to walk out of — and to report busy for.
+        if (!MayLeave(DutyPhase.Completed, key, _droveKey))
+        {
+            _log($"Duty {key} is not one Theseus was driving — leaving it alone.");
+            return;
         }
 
         State = RunState.Exiting;

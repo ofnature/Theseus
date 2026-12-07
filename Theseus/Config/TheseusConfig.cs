@@ -145,6 +145,17 @@ public sealed class TheseusConfig : IPluginConfiguration
     /// </summary>
     public bool GenerateRoutes { get; set; }
 
+    // ── Window ──
+
+    /// <summary>The run window is minimized to its edge tab (it pops out while pointed at).</summary>
+    public bool MinimizedToTab { get; set; }
+
+    /// <summary>Which screen edge the edge tab sits on — set by dragging the tab there.</summary>
+    public Windows.Dock.DockEdge EdgeTabEdge { get; set; } = Windows.Dock.DockEdge.Left;
+
+    /// <summary>Where along its edge the tab's centre sits, as a fraction (0.5 = the middle).</summary>
+    public float EdgeTabAlong { get; set; } = 0.5f;
+
     /// <summary>Stop after this many completed runs. 0 = keep going until stopped.</summary>
     public int RunLimit { get; set; }
 

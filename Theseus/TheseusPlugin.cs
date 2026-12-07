@@ -63,6 +63,7 @@ public sealed class TheseusPlugin : IDalamudPlugin
     private readonly Fleet.ClaimBoard _board;
     private readonly ConfigWindow _configWindow;
     private readonly RunWindow _runWindow;
+    private readonly Windows.Dock.DockLayoutShare _dockLayout;
     private readonly DebugWindow _debugWindow;
     private readonly PathEditorWindow _pathEditorWindow;
 
@@ -365,6 +366,24 @@ public sealed class TheseusPlugin : IDalamudPlugin
         _windowSystem.AddWindow(_debugWindow);
         _windowSystem.AddWindow(_pathEditorWindow);
 
+        // Minimized, the run window is a tab on the screen edge, laid out together with the tabs
+        // of Daedalus (10), Charon (20), Odysseus (30) and Demeter (40) so none cover each other.
+        // Any edge, any spot along it: dragging the tab there stores both.
+        _dockLayout = new Windows.Dock.DockLayoutShare(PluginInterface, "Theseus", order: 50);
+        _windowSystem.AddWindow(new Windows.Dock.EdgeDockWindow(
+            [new Windows.Dock.EdgeDockWindow.Tab("main", "Theseus", () => true, _runWindow.DrawDocked, 340f, OpenMain)],
+            _ => (_config.EdgeTabEdge, _config.EdgeTabAlong),
+            (_, edge, along) =>
+            {
+                _config.EdgeTabEdge = edge;
+                _config.EdgeTabAlong = along;
+                SaveConfig();
+            },
+            _dockLayout,
+            () => _config.MinimizedToTab && ClientState.IsLoggedIn));
+        if (_config.MinimizedToTab)
+            _runWindow.IsOpen = false;
+
         PluginInterface.UiBuilder.Draw += _windowSystem.Draw;
         PluginInterface.UiBuilder.OpenConfigUi += OpenConfig;
         PluginInterface.UiBuilder.OpenMainUi += OpenMain;
@@ -393,6 +412,7 @@ public sealed class TheseusPlugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenMainUi -= OpenMain;
 
         _windowSystem.RemoveAllWindows();
+        _dockLayout.Dispose();
         _ipc.Dispose();
         _runController.Dispose();
         _dutyLifecycle.Dispose();
@@ -418,7 +438,17 @@ public sealed class TheseusPlugin : IDalamudPlugin
         }
     }
 
-    private void OpenMain() => _runWindow.IsOpen = true;
+    /// <summary>The ordinary window — out of the edge tab, if it was minimized there.</summary>
+    private void OpenMain()
+    {
+        if (_config.MinimizedToTab)
+        {
+            _config.MinimizedToTab = false;
+            SaveConfig();
+        }
+
+        _runWindow.IsOpen = true;
+    }
 
     private void OpenConfig() => _configWindow.IsOpen = true;
 

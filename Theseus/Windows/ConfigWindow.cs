@@ -410,6 +410,29 @@ public sealed class ConfigWindow : Window
         }
         TheseusTheme.HelpMarker("Stop after this many completed runs. 0 = keep going until you stop it.");
 
+        var edges = new[] { "Left edge", "Right edge", "Top edge", "Bottom edge" };
+        var edge = (int)_config.EdgeTabEdge;
+        ImGui.SetNextItemWidth(180f);
+        if (ImGui.Combo("Edge tab", ref edge, edges, edges.Length))
+        {
+            _config.EdgeTabEdge = (Dock.DockEdge)edge;
+            _save();
+        }
+
+        TheseusTheme.HelpMarker(
+            "Where the run window goes when you minimize it (the Tab button on its top row). Point " +
+            "at the tab and the window pops out; click it to keep it out; right-click it, or " +
+            "/theseus, to restore the window. Drag the tab to any edge, anywhere along it. Tabs " +
+            "from Daedalus, Charon, Odysseus and Demeter that would overlap it line up end to end " +
+            "instead.");
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Reset position"))
+        {
+            _config.EdgeTabEdge = Dock.DockEdge.Left;
+            _config.EdgeTabAlong = 0.5f;
+            _save();
+        }
+
         TheseusTheme.SectionHeader("DEPENDENCIES");
         if (_config.NavSource == NavSource.Ariadne)
         {

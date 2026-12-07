@@ -69,6 +69,31 @@ public sealed class RunWindow : Window
         };
     }
 
+    /// <summary>Being drawn as the edge tab's pop-out rather than as the window itself.</summary>
+    private bool _inDock;
+
+    /// <summary>The body, drawn inside the edge tab's pop-out panel.</summary>
+    public void DrawDocked()
+    {
+        _inDock = true;
+        try
+        {
+            Draw();
+        }
+        finally
+        {
+            _inDock = false;
+        }
+    }
+
+    /// <summary>Into the edge tab, or back out to the window.</summary>
+    private void SetDocked(bool docked)
+    {
+        _config.MinimizedToTab = docked;
+        IsOpen = !docked;
+        _save();
+    }
+
     public override void Draw()
     {
         ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 4f);
@@ -113,6 +138,21 @@ public sealed class RunWindow : Window
         {
             ImGui.SameLine(0f, 12f);
             ImGui.TextColored(TheseusTheme.StatusRed, "⚠ " + missing);
+        }
+
+        // Last on the row and pinned to its right end, whatever the row says before it.
+        var dockLabel = _inDock ? "Window" : "Tab";
+        var dockWidth = ImGui.CalcTextSize(dockLabel).X + ImGui.GetStyle().FramePadding.X * 2f;
+        ImGui.SameLine(ImGui.GetWindowContentRegionMax().X - dockWidth);
+        if (ImGui.SmallButton(dockLabel))
+            SetDocked(!_inDock);
+
+        if (ImGui.IsItemHovered())
+        {
+            ImGui.SetTooltip(_inDock
+                ? "Restore the window."
+                : $"Minimize to a tab on the {_config.EdgeTabEdge.ToString().ToLowerInvariant()} edge — " +
+                  "point at it to pop this out, drag it to move it.");
         }
 
         ImGui.TextWrapped(_run.Status);
