@@ -959,6 +959,131 @@ public class StepExecutorTests
     }
 
     [Fact]
+    public void A_walk_that_has_stopped_moving_the_character_is_dropped_and_asked_for_again()
+    {
+        // A path asked for while the game was carrying the character down Mistwake's chute started
+        // from where the character had been. The navigator follows a path it was handed for as
+        // long as it is told to, so the character ran at the foot of the chute, "moving", until
+        // the three-minute watchdog ended the run.
+        var goal = new PathPoint(160, -110, -35);
+        var world = new FakeStepWorld { PlayerPosition = new Vector3(116, -109, -16) };
+        var executor = new StepExecutor(world);
+        executor.Start(Path(Step(StepVerb.MoveTo, goal)));
+
+        executor.Tick();
+        world.IsMoving = true;
+        world.PathWaypointCount = 12; // a path is being followed, and it is going nowhere
+        var stopsBefore = world.StopMovingCalls;
+
+        for (var i = 0; i < 4; i++)
+        {
+            world.Advance(1);
+            executor.Tick();
+        }
+
+        Assert.Equal(stopsBefore, world.StopMovingCalls); // three seconds since it was first seen still: not yet
+
+        world.Advance(2.5);
+        executor.Tick();
+        Assert.Equal(stopsBefore + 1, world.StopMovingCalls);
+        world.IsMoving = false;
+        world.PathWaypointCount = 0;
+
+        executor.Tick();
+
+        Assert.Equal(ExecutorStatus.Running, executor.Status);
+        Assert.Equal([goal.ToVector3(), goal.ToVector3()], world.MoveRequests);
+        Assert.Contains(world.Logs, l => l.Contains("has not moved the character"));
+    }
+
+    [Fact]
+    public void A_walk_that_is_covering_ground_is_left_alone()
+    {
+        var world = new FakeStepWorld { PlayerPosition = new Vector3(0, 0, 10) };
+        var executor = new StepExecutor(world);
+        executor.Start(Path(Step(StepVerb.MoveTo, new PathPoint(300, 0, 10))));
+
+        executor.Tick();
+        world.IsMoving = true;
+        world.PathWaypointCount = 12;
+        var stopsBefore = world.StopMovingCalls;
+
+        for (var i = 0; i < 20; i++)
+        {
+            world.PlayerPosition += new Vector3(6, 0, 0);
+            world.Advance(1);
+            executor.Tick();
+        }
+
+        Assert.Equal(stopsBefore, world.StopMovingCalls);
+        Assert.Single(world.MoveRequests);
+    }
+
+    [Theory]
+    [InlineData("combat")]
+    [InlineData("busy")]
+    [InlineData("computing")]
+    public void A_character_held_still_for_a_reason_is_not_a_stale_walk(string reason)
+    {
+        // A fight pins the character, a cast or a cutscene holds it, and a route still being
+        // worked out has not had its chance yet. None of those is a path leading nowhere.
+        var world = new FakeStepWorld { PlayerPosition = new Vector3(0, 0, 10) };
+        var executor = new StepExecutor(world);
+        executor.Start(Path(
+            Step(StepVerb.StopForCombat, arguments: "false"),
+            Step(StepVerb.MoveTo, new PathPoint(300, 0, 10))));
+
+        executor.Tick();
+        executor.Tick();
+        world.IsMoving = true;
+        world.PathWaypointCount = reason == "computing" ? -1 : 12;
+        world.InCombat = reason == "combat";
+        world.IsReady = reason != "busy";
+        var stopsBefore = world.StopMovingCalls;
+
+        for (var i = 0; i < 20; i++)
+        {
+            world.Advance(1);
+            executor.Tick();
+        }
+
+        Assert.Equal(stopsBefore, world.StopMovingCalls);
+    }
+
+    [Fact]
+    public void A_long_ride_is_waited_out_before_anything_is_asked_for()
+    {
+        // Mistwake's chute is 284 yalms: the ride outlasts the six seconds an auto-run's landing
+        // is given, and a path asked for part-way down starts from somewhere the character has
+        // already left.
+        var world = new FakeStepWorld { PlayerPosition = new Vector3(0, 50, 4) };
+        var executor = new StepExecutor(world);
+        executor.Start(Path(
+            Step(StepVerb.MoveTo, new PathPoint(0, 50, 0)),
+            Step(StepVerb.MoveTo, new PathPoint(40, -100, -280))));
+
+        executor.Tick();
+        world.IsMoving = true;
+        world.PlayerPosition = new Vector3(0, 38, -10);
+        executor.Tick(); // carried
+        world.IsMoving = false;
+
+        for (var i = 0; i < 15; i++)
+        {
+            world.PlayerPosition += new Vector3(0, -9, -18); // still riding, fifteen seconds of it
+            world.Advance(1);
+            executor.Tick();
+        }
+
+        Assert.Equal(0, executor.CurrentStepIndex);
+        Assert.Single(world.MoveRequests);
+
+        world.Advance(0.5); // stopped
+        executor.Tick();
+        Assert.Equal(1, executor.CurrentStepIndex);
+    }
+
+    [Fact]
     public void A_carried_character_is_not_moved_on_until_the_game_hands_it_back()
     {
         // A crossing that fades the screen leaves the character standing still somewhere it is not

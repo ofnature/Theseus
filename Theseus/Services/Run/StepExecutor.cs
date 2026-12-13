@@ -139,6 +139,32 @@ public sealed class StepExecutor
     private const float CarriedNear = 6f;
     private const float CarriedDrop = 10f;
 
+    /// <summary>
+    /// How long a character the game has carried off is given to come to rest. Longer than an
+    /// auto-run's landing on purpose: Mistwake's chute is 284 yalms, and a path asked for part-way
+    /// down it starts from somewhere the character has already left.
+    /// </summary>
+    private static readonly TimeSpan CarriedTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How long a walk may go without moving the character before it is dropped and asked for
+    /// again from where the character actually is.
+    ///
+    /// <para>
+    /// The navigator follows a path it was handed for as long as it is told to — re-planning one is
+    /// the caller's job — and nothing here did. A path that had gone stale under the character, the
+    /// usual way being that the game moved it after the path was computed, was followed into a
+    /// wall with every signal reading "moving" until the three-minute watchdog ended the run:
+    /// "landed at the bottom and tried to run back to the top", in the report that found it.
+    /// </para>
+    ///
+    /// <para>
+    /// This only ever asks again. It does not count towards the stuck-move fault, so a character
+    /// held by something that will pass is given exactly the time it was given before.
+    /// </para>
+    /// </summary>
+    private static readonly TimeSpan StaleWalkAfter = TimeSpan.FromSeconds(5);
+
     /// <summary>How far out a pack that is fighting us is looked for. A room.</summary>
     private const float TrashScanRadius = 30f;
 
@@ -324,6 +350,8 @@ public sealed class StepExecutor
     private bool _approachSatisfied;
     private float _approachClosest = float.MaxValue;
     private bool _carried;
+    private Vector3 _walkWatch;
+    private DateTime _walkWatchSinceUtc = DateTime.MinValue;
     private DateTime _bossLootStartedUtc = DateTime.MinValue;
     private ulong _lootTargetId;
     private bool _lootReported;
@@ -528,6 +556,7 @@ public sealed class StepExecutor
             _approachSatisfied = false;
             _approachClosest = float.MaxValue;
             _carried = false;
+            _walkWatchSinceUtc = DateTime.MinValue;
             _bossLootStartedUtc = DateTime.MinValue;
             _lootReported = false;
             _cofferstakenHere = 0;
@@ -628,7 +657,7 @@ public sealed class StepExecutor
                 // moving — and, for a crossing that fades the screen, until the game has handed
                 // the character back.
                 var waited = _world.UtcNow - _landingSinceUtc;
-                if (!Landed() || (!_world.IsReady && waited < LandingTimeout))
+                if (!Landed(CarriedTimeout) || (!_world.IsReady && waited < CarriedTimeout))
                     return false;
 
                 _approachSatisfied = true;
@@ -775,7 +804,18 @@ public sealed class StepExecutor
         if (_world.IsMoving)
         {
             _failedPathfinds = 0;
-            return false;
+
+            if (!WalkGoneStale())
+                return false;
+
+            // Dropped. What follows asks again from here; it is not a move that failed, so it
+            // is not counted as one.
+            _world.StopMoving();
+            _moveIssued = false;
+            _world.Log($"Step {_index}: the walk has not moved the character in " +
+                       $"{StaleWalkAfter.TotalSeconds:0}s — dropping it and asking again from " +
+                       $"({_world.PlayerPosition.X:0.#}, {_world.PlayerPosition.Y:0.#}, {_world.PlayerPosition.Z:0.#}). " +
+                       $"Navigator: {_world.DescribeMovement()}.");
         }
 
         if (!_world.NavmeshReady)
@@ -1367,7 +1407,7 @@ public sealed class StepExecutor
 
         // Pushing has stopped; the ground may not have. Wait for the character to be still before
         // the next step is allowed to ask where it is.
-        if (!Landed())
+        if (!Landed(LandingTimeout))
             return false;
 
         _landing = false;
@@ -1384,10 +1424,40 @@ public sealed class StepExecutor
     }
 
     /// <summary>
+    /// Whether a path is being followed and has stopped moving the character. See
+    /// <see cref="StaleWalkAfter"/>.
+    /// </summary>
+    private bool WalkGoneStale()
+    {
+        var now = _world.UtcNow;
+        var here = _world.PlayerPosition;
+
+        // Held still for a reason is not stale: a fight pins the character, a cast or a cutscene
+        // holds it, a fall is the game's to finish — and a route still being computed, retried or
+        // crossed as a transit reports no waypoints at all.
+        var excused = _world.InCombat || !_world.IsReady || _world.IsJumping || _world.PathWaypointCount <= 0;
+
+        if (excused
+            || _walkWatchSinceUtc == DateTime.MinValue
+            || Vector3.Distance(here, _walkWatch) > ProgressEpsilon)
+        {
+            _walkWatch = here;
+            _walkWatchSinceUtc = now;
+            return false;
+        }
+
+        if (now - _walkWatchSinceUtc < StaleWalkAfter)
+            return false;
+
+        _walkWatchSinceUtc = DateTime.MinValue;
+        return true;
+    }
+
+    /// <summary>
     /// Whether the character has been still long enough to have landed, or the wait for that has
     /// run out. The caller sets the watch going.
     /// </summary>
-    private bool Landed()
+    private bool Landed(TimeSpan timeout)
     {
         var now = _world.UtcNow;
         var here = _world.PlayerPosition;
@@ -1398,7 +1468,7 @@ public sealed class StepExecutor
             _landingStillSinceUtc = now;
         }
 
-        return now - _landingStillSinceUtc >= LandingStill || now - _landingSinceUtc >= LandingTimeout;
+        return now - _landingStillSinceUtc >= LandingStill || now - _landingSinceUtc >= timeout;
     }
 
     /// <summary>
