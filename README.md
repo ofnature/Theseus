@@ -36,7 +36,7 @@ just one.
 | [vnavmesh](https://github.com/awgil/ffxiv_navmesh) | Pathfinding and movement |
 | [BossMod Reborn](https://github.com/FFXIV-CombatReborn/BossmodReborn) | Boss mechanics and dodging |
 | [Daedalus](https://github.com/ofnature/Daedalus) | Combat rotations and fleet coordination |
-| [Charon](https://github.com/ofnature/Charon) | Optional — equip upgrades between runs; with Charon 0.1.80+, cleared dungeons you started and runs that fault are reported to Discord through Styx |
+| [Charon](https://github.com/ofnature/Charon) | Optional — equip upgrades between runs; with Charon 0.1.80+, cleared dungeons you started and runs that fault are reported to Discord through Styx (Settings → Debug → Send a test report, while Debug mode is on, checks the path) |
 
 ## Installation
 

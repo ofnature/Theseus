@@ -371,6 +371,13 @@ public sealed class TheseusPlugin : IDalamudPlugin
             () => $"AgentDawn (opened by OpenDawn):\n{_runController.DescribeCompanionData(trust: true)}\n" +
                   $"AgentDawnStory (opened by OpenDawnStory):\n{_runController.DescribeCompanionData(trust: false)}");
 
+        _configWindow.SendTestReport = () =>
+        {
+            _charonReport.Send(RunReport.Source, $"TEST - cleared a test dungeon in 14m 05s ({DateTime.Now:HH:mm:ss})");
+            Log.Information($"Discord report (test): {_charonReport.LastResult}");
+            return _charonReport.LastResult;
+        };
+
         _windowSystem.AddWindow(_configWindow);
         _windowSystem.AddWindow(_runWindow);
         _windowSystem.AddWindow(_debugWindow);

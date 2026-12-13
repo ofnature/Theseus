@@ -733,5 +733,19 @@ public sealed class ConfigWindow : Window
         }
         TheseusTheme.HelpMarker("Verbose run logging plus the live objective readout on the run window.");
 
+        if (_config.DebugMode && SendTestReport is { } sendTest)
+        {
+            if (ImGui.Button("Send a test report"))
+                _testReportSaid = sendTest();
+            TheseusTheme.HelpMarker("Sends a line marked TEST the way a cleared run is reported: through Charon " +
+                                    "(0.1.80 or later) to Styx, which posts it to its Discord channel.");
+            if (_testReportSaid.Length > 0)
+                ImGui.TextWrapped(_testReportSaid);
+        }
     }
+
+    /// <summary>Sends a test report through Charon to Styx's Discord and returns what came of it.</summary>
+    public Func<string>? SendTestReport { get; set; }
+
+    private string _testReportSaid = string.Empty;
 }
