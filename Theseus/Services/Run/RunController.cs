@@ -101,6 +101,18 @@ public sealed class RunController : IDisposable
     /// </summary>
     private DutyRunKey? _droveKey;
 
+    // When Theseus began driving this duty, and whether another plugin asked for it - both for the
+    // end-of-run report (see RunReport).
+    private DateTime? _droveSinceUtc;
+
+    /// <summary>Set by the IPC entry before it enters a duty for another plugin (SealBreaker, Odysseus).
+    /// Those plugins report their own runs, so a clear of theirs is not reported again. Cleared when
+    /// the character leaves the duty.</summary>
+    public bool StartedByPlugin { get; set; }
+
+    /// <summary>A run Theseus was driving ended: the duty was cleared, or the run faulted inside it.</summary>
+    public event Action<RunEnd>? RunEnded;
+
     /// <summary>
     /// True once the solver has handed this run back. It does not get the run again in the same
     /// duty: the fallback exists for exactly this moment, and a solver that reassumed control would
@@ -629,7 +641,11 @@ public sealed class RunController : IDisposable
         // From here this duty is one Theseus was asked to drive, which is what makes it
         // Theseus's to leave when it is cleared.
         if (_lifecycle.IsInDuty)
+        {
+            if (_droveKey != _lifecycle.RunKey)
+                _droveSinceUtc = _world.UtcNow;
             _droveKey = _lifecycle.RunKey;
+        }
 
         if (BeginPlanning(fromBeginning))
             return;
@@ -722,6 +738,10 @@ public sealed class RunController : IDisposable
         ActivePath = null;
         State = RunState.Idle;
         Status = reason;
+
+        // A plugin's entry that never reached a duty must not mark the player's next run as the plugin's.
+        if (!_lifecycle.IsInDuty)
+            StartedByPlugin = false;
     }
 
     /// <summary>Watches a manual run and writes it out as a route. See <see cref="PathRecorder"/>.</summary>
@@ -797,6 +817,8 @@ public sealed class RunController : IDisposable
         // Run keys repeat — the same duty entered twice has the same one — so nothing keyed to
         // a run may outlive the instance: not the claim on it, and not the route planned for it.
         _droveKey = null;
+        _droveSinceUtc = null;
+        StartedByPlugin = false;
         _plannedFor = null;
         _planned = null;
 
@@ -1224,6 +1246,8 @@ public sealed class RunController : IDisposable
             return;
         }
 
+        RaiseRunEnded(key.TerritoryId, cleared: true, "Duty complete.");
+
         State = RunState.Exiting;
         Status = path?.IsObjectiveTagged == true
             ? "Duty complete — route is objective-tagged."
@@ -1232,8 +1256,27 @@ public sealed class RunController : IDisposable
         _leaveAtUtc = _world.UtcNow + LeaveDelay;
     }
 
+    private void RaiseRunEnded(uint territoryId, bool cleared, string reason)
+    {
+        var took = _droveSinceUtc is { } since ? _world.UtcNow - since : (TimeSpan?)null;
+        try
+        {
+            RunEnded?.Invoke(new RunEnd(territoryId, cleared, reason, took, StartedByPlugin));
+        }
+        catch (Exception ex)
+        {
+            // A listener's trouble is not the run's.
+            _log($"Run-ended listener failed: {ex.Message}");
+        }
+    }
+
     private void Fail(string reason)
     {
+        // A fault while driving a duty is the one to tell somebody about; a refused entry outside
+        // one is answered to whoever asked, and a fault repeated in place is the same fault.
+        if (State != RunState.Faulted && _lifecycle.IsInDuty && _droveKey == _lifecycle.RunKey)
+            RaiseRunEnded(_lifecycle.RunKey.TerritoryId, cleared: false, reason);
+
         State = RunState.Faulted;
         Status = reason;
         ActivePath = null;

@@ -49,6 +49,7 @@ public sealed class TheseusPlugin : IDalamudPlugin
     private readonly IObjectiveReader _objectiveReader;
     private readonly DutyLifecycle _dutyLifecycle;
     private readonly TheseusIpc _ipc;
+    private readonly CharonReport _charonReport;
     private readonly DaedalusIpc _daedalusIpc;
     private readonly AriadneIpc _ariadneIpc;
     private readonly TargetService _targetService;
@@ -322,12 +323,21 @@ public sealed class TheseusPlugin : IDalamudPlugin
                     return false;
                 // Same group check as the run window: a party queues through the Duty Finder rather
                 // than walking a lone Duty Support entry past three waiting players.
+                // The asking plugin reports its own run, so a clear of this one is not reported again.
+                _runController.StartedByPlugin = true;
                 _runController.Enter(cfc, _dutyCatalog.NameOf(cfc), trust: false);
+                if (_runController.State != RunState.Entering)
+                    _runController.StartedByPlugin = false;
                 return _runController.State == RunState.Entering;
             },
             () => _config.Enabled && _runController.CanEnterDuty,
             // Argus, before it takes the character to the FC house: let this run finish, then stop.
             _runController.RequestStopAfterRun);
+
+        // Cleared duties (runs the player started) and faults go to Charon, which passes them to
+        // Styx for Discord.
+        _charonReport = new CharonReport(PluginInterface);
+        _runController.RunEnded += OnRunEnded;
 
 
         _pathEditorWindow = new PathEditorWindow(
@@ -400,6 +410,14 @@ public sealed class TheseusPlugin : IDalamudPlugin
         Log.Information($"Theseus v{PluginVersion} loaded.");
     }
 
+    private void OnRunEnded(RunEnd end)
+    {
+        if (RunReport.Text(end, _dutyCatalog.ByTerritory(end.TerritoryId)?.Name ?? string.Empty) is not { } text)
+            return;
+        _charonReport.Send(RunReport.Source, text);
+        Log.Information($"Discord report: {_charonReport.LastResult}");
+    }
+
     public void Dispose()
     {
         CommandManager.RemoveHandler(CommandMain);
@@ -413,6 +431,7 @@ public sealed class TheseusPlugin : IDalamudPlugin
 
         _windowSystem.RemoveAllWindows();
         _dockLayout.Dispose();
+        _runController.RunEnded -= OnRunEnded;
         _ipc.Dispose();
         _runController.Dispose();
         _dutyLifecycle.Dispose();
