@@ -32,6 +32,18 @@ public sealed class RunController : IDisposable
     /// </summary>
     private static readonly TimeSpan LeaveDelay = TimeSpan.FromSeconds(8);
 
+    /// <summary>
+    /// How long a leave is given to happen before it is asked for again, and how many times.
+    ///
+    /// <para>
+    /// The leave is the polite one, which the game is free not to act on, and it used to be asked
+    /// for exactly once: a character whose request went nowhere stood in the cleared dungeon while
+    /// the rest of its party left. A minute of asking, then one line saying so.
+    /// </para>
+    /// </summary>
+    private static readonly TimeSpan LeaveRetry = TimeSpan.FromSeconds(10);
+    internal const int MaxLeaveAttempts = 6;
+
     /// <summary>How close a peer counts as gathered. A room, roughly.</summary>
     private const float FleetRallyRadius = 30f;
 
@@ -139,6 +151,8 @@ public sealed class RunController : IDisposable
     private ThreadPath? _learningPath;
     private DutyRunKey _learningKey;
     private DateTime _leaveAtUtc = DateTime.MaxValue;
+    private int _leaveAsked;
+    private LeaveStep? _leaveHeld;
     private int _singleStepIndex = -1;
 
     /// <summary>
@@ -925,6 +939,8 @@ public sealed class RunController : IDisposable
 
                     State = RunState.Exiting;
                     _leaveAtUtc = _world.UtcNow + LeaveDelay;
+                    _leaveAsked = 0;
+                    _leaveHeld = null;
                     break;
 
                 case FrontierStatus.Faulted:
@@ -1115,20 +1131,78 @@ public sealed class RunController : IDisposable
     /// </summary>
     private void TryLeave()
     {
-        if (!_config.LeaveWhenComplete || _world.UtcNow < _leaveAtUtc)
+        if (_world.UtcNow < _leaveAtUtc)
             return;
 
         if (!MayLeave(_lifecycle.Phase, _lifecycle.RunKey, _droveKey))
             return;
 
-        if (!_world.CanLeaveDuty)
-            return;
+        var step = NextLeaveStep(
+            LeaveWanted(_config.LeaveWhenComplete, StartedByPlugin), _world.CanLeaveDuty, _leaveAsked);
+        if (step != LeaveStep.Ask)
+        {
+            // Said once per reason. A character standing in a cleared dungeon is otherwise
+            // indistinguishable from one that is about to go.
+            if (_leaveHeld == step)
+                return;
 
-        _leaveAtUtc = DateTime.MaxValue;
+            _leaveHeld = step;
+            Status = step switch
+            {
+                LeaveStep.HeldBySetting =>
+                    "Duty complete — staying in: \"Leave the duty when it is cleared\" is off on this character.",
+                LeaveStep.HeldByGame => "Duty complete — the game will not let the character leave yet.",
+                _ => $"Asked to leave {MaxLeaveAttempts} times and the character is still inside — leave by hand.",
+            };
+            _log(Status);
+            return;
+        }
+
+        _leaveHeld = null;
+        _leaveAsked++;
+        _leaveAtUtc = _world.UtcNow + LeaveRetry;
         _world.LeaveDuty();
-        Status = "Leaving the duty.";
+        Status = _leaveAsked == 1
+            ? "Leaving the duty."
+            : $"Still inside — asking to leave again ({_leaveAsked}/{MaxLeaveAttempts}).";
         _log(Status);
     }
+
+    internal enum LeaveStep
+    {
+        /// <summary>Ask the game to leave.</summary>
+        Ask,
+
+        /// <summary>The character's own setting keeps it in.</summary>
+        HeldBySetting,
+
+        /// <summary>The game says leaving is not possible right now.</summary>
+        HeldByGame,
+
+        /// <summary>Asked as often as it is going to be.</summary>
+        GivenUp,
+    }
+
+    /// <summary>
+    /// Whether a cleared duty Theseus drove is to be walked out of.
+    ///
+    /// <para>
+    /// The setting is the player's, for runs the player starts — staying in is how a route gets
+    /// looked over. A run another plugin asked for is different: SealBreaker's farm waits for the
+    /// character to be outside before it does anything else, so a character whose setting happened
+    /// to be off stood in the cleared dungeon for good while the rest of its party left and
+    /// queued. Whoever asked for the run is owed the way out as well.
+    /// </para>
+    /// </summary>
+    internal static bool LeaveWanted(bool leaveWhenComplete, bool startedByPlugin)
+        => leaveWhenComplete || startedByPlugin;
+
+    /// <summary>What to do about leaving a cleared duty Theseus drove, each time the question comes up.</summary>
+    internal static LeaveStep NextLeaveStep(bool leaveWhenComplete, bool canLeave, int asked)
+        => !leaveWhenComplete ? LeaveStep.HeldBySetting
+            : asked >= MaxLeaveAttempts ? LeaveStep.GivenUp
+            : !canLeave ? LeaveStep.HeldByGame
+            : LeaveStep.Ask;
 
     /// <summary>
     /// Which flavour of "running" this is. Cosmetic — the executor does not branch on it — but it
@@ -1254,6 +1328,8 @@ public sealed class RunController : IDisposable
             : "Duty complete.";
 
         _leaveAtUtc = _world.UtcNow + LeaveDelay;
+        _leaveAsked = 0;
+        _leaveHeld = null;
     }
 
     private void RaiseRunEnded(uint territoryId, bool cleared, string reason)

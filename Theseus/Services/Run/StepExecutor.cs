@@ -118,6 +118,27 @@ public sealed class StepExecutor
     private static readonly TimeSpan LandingStill = TimeSpan.FromMilliseconds(400);
     private static readonly TimeSpan LandingTimeout = TimeSpan.FromSeconds(6);
 
+    /// <summary>
+    /// How close a walk has to have come to its waypoint, and how far below it the character then
+    /// has to be, for the waypoint to count as passed rather than still ahead.
+    ///
+    /// <para>
+    /// A waypoint at the lip of a slide is reached and left in the same moment, and which of the
+    /// two the run sees first is a race. Mistwake's is won most of the time: the step arrives, the
+    /// slide takes the character, the next step paths from the bottom. Lose it — the game takes
+    /// the character two yalms short — and the step is still walking to a waypoint that is now up
+    /// a one-way slide, which is a run at the foot of it until something faults.
+    /// </para>
+    ///
+    /// <para>
+    /// Height is what tells this from an ordinary walk. A route may pass near its waypoint and
+    /// lead away again before reaching it; it does not come within a few yalms of it and then end
+    /// up a storey below.
+    /// </para>
+    /// </summary>
+    private const float CarriedNear = 6f;
+    private const float CarriedDrop = 10f;
+
     /// <summary>How far out a pack that is fighting us is looked for. A room.</summary>
     private const float TrashScanRadius = 30f;
 
@@ -301,6 +322,8 @@ public sealed class StepExecutor
     private bool _pullTargetFound;
     private int _arrivalAttempts;
     private bool _approachSatisfied;
+    private float _approachClosest = float.MaxValue;
+    private bool _carried;
     private DateTime _bossLootStartedUtc = DateTime.MinValue;
     private ulong _lootTargetId;
     private bool _lootReported;
@@ -503,6 +526,8 @@ public sealed class StepExecutor
             _pullTargetFound = false;
             _arrivalAttempts = 0;
             _approachSatisfied = false;
+            _approachClosest = float.MaxValue;
+            _carried = false;
             _bossLootStartedUtc = DateTime.MinValue;
             _lootReported = false;
             _cofferstakenHere = 0;
@@ -595,10 +620,31 @@ public sealed class StepExecutor
         // knockback to the boss AI repositioning.
         if (!_approachSatisfied && step.Position.IsSet && RequiresApproach(step.Verb))
         {
-            if (!MoveToStep(step.Position.ToVector3(), _tuning().ArrivalTolerance))
-                return false;
+            var waypoint = step.Position.ToVector3();
 
-            _approachSatisfied = true;
+            if (CarriedPast(waypoint))
+            {
+                // Same rule as after an auto-run: nothing is asked for until the ground has stopped
+                // moving — and, for a crossing that fades the screen, until the game has handed
+                // the character back.
+                var waited = _world.UtcNow - _landingSinceUtc;
+                if (!Landed() || (!_world.IsReady && waited < LandingTimeout))
+                    return false;
+
+                _approachSatisfied = true;
+
+                // The crossing is what an auto-run is for. It has happened; running forward now
+                // would be a run in whatever direction the character happens to face.
+                if (step.Verb == StepVerb.AutoMoveFor)
+                    return true;
+            }
+            else
+            {
+                if (!MoveToStep(waypoint, _tuning().ArrivalTolerance))
+                    return false;
+
+                _approachSatisfied = true;
+            }
         }
 
         switch (step.Verb)
@@ -1321,13 +1367,7 @@ public sealed class StepExecutor
 
         // Pushing has stopped; the ground may not have. Wait for the character to be still before
         // the next step is allowed to ask where it is.
-        if (Vector3.Distance(here, _landingWatch) > 0.25f)
-        {
-            _landingWatch = here;
-            _landingStillSinceUtc = now;
-        }
-
-        if (now - _landingStillSinceUtc < LandingStill && now - _landingSinceUtc < LandingTimeout)
+        if (!Landed())
             return false;
 
         _landing = false;
@@ -1340,6 +1380,54 @@ public sealed class StepExecutor
                    $"{Vector3.Distance(here, _autoRunFrom):0.#}y from where it began, " +
                    $"{here.Y - _autoRunFrom.Y:+0.#;-0.#;0}y in height" +
                    $"{(now - _landingSinceUtc >= LandingTimeout ? ", still moving when the wait ran out" : string.Empty)}.");
+        return true;
+    }
+
+    /// <summary>
+    /// Whether the character has been still long enough to have landed, or the wait for that has
+    /// run out. The caller sets the watch going.
+    /// </summary>
+    private bool Landed()
+    {
+        var now = _world.UtcNow;
+        var here = _world.PlayerPosition;
+
+        if (Vector3.Distance(here, _landingWatch) > 0.25f)
+        {
+            _landingWatch = here;
+            _landingStillSinceUtc = now;
+        }
+
+        return now - _landingStillSinceUtc >= LandingStill || now - _landingSinceUtc >= LandingTimeout;
+    }
+
+    /// <summary>
+    /// Whether the game has taken the character past this step's waypoint — down a slide or off a
+    /// drop — before the walk to it registered as arrived. See <see cref="CarriedNear"/>.
+    /// </summary>
+    private bool CarriedPast(Vector3 waypoint)
+    {
+        if (_carried)
+            return true;
+
+        var here = _world.PlayerPosition;
+        _approachClosest = MathF.Min(_approachClosest, Vector3.Distance(here, waypoint));
+
+        if (_approachClosest > CarriedNear || here.Y > waypoint.Y - CarriedDrop)
+            return false;
+
+        _carried = true;
+
+        // The walk in hand still leads to the waypoint, which is to say back up.
+        _world.StopMoving();
+
+        var now = _world.UtcNow;
+        _landingSinceUtc = now;
+        _landingStillSinceUtc = now;
+        _landingWatch = here;
+
+        _world.Log($"Step {_index}: carried {waypoint.Y - here.Y:0.#}y below its waypoint, having come within " +
+                   $"{_approachClosest:0.#}y of it — a one-way crossing, so the waypoint counts as passed.");
         return true;
     }
 

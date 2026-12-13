@@ -925,6 +925,118 @@ public class StepExecutorTests
     }
 
     [Fact]
+    public void A_slide_that_takes_the_character_before_the_lip_registers_is_not_walked_back_up()
+    {
+        // Mistwake's slide, on a machine where the game took the character two yalms short of the
+        // lip's waypoint. The step never counted as arrived, so on landing it was still walking to
+        // a waypoint 146 yalms up a one-way slide — and ran at the bottom of it until it faulted.
+        var lip = new PathPoint(106.5f, 36.6f, 267.5f);
+        var onward = new PathPoint(159.6f, -110.1f, -34.6f);
+        var world = new FakeStepWorld { PlayerPosition = new Vector3(104.2f, 38.1f, 275.9f) };
+        var executor = new StepExecutor(world);
+        executor.Start(Path(Step(StepVerb.MoveTo, lip), Step(StepVerb.MoveTo, onward)));
+
+        executor.Tick(); // walking to the lip
+        world.IsMoving = true;
+        world.PlayerPosition = new Vector3(106.1f, 37f, 269.5f); // two yalms short: not arrived
+        executor.Tick();
+        var stopsBefore = world.StopMovingCalls;
+
+        world.PlayerPosition = new Vector3(115.7f, -109.5f, -16.5f); // the slide happened
+        executor.Tick();
+        Assert.Equal(stopsBefore + 1, world.StopMovingCalls); // the walk in hand leads back up
+        world.IsMoving = false;
+        Assert.Equal(0, executor.CurrentStepIndex); // not until it has landed
+
+        world.Advance(0.5); // still at the bottom
+        executor.Tick();
+        executor.Tick();
+
+        Assert.Equal(ExecutorStatus.Running, executor.Status);
+        Assert.Equal(1, executor.CurrentStepIndex);
+        Assert.Equal([lip.ToVector3(), onward.ToVector3()], world.MoveRequests);
+        Assert.Contains(world.Logs, l => l.Contains("carried") && l.Contains("146"));
+    }
+
+    [Fact]
+    public void A_carried_character_is_not_moved_on_until_the_game_hands_it_back()
+    {
+        // A crossing that fades the screen leaves the character standing still somewhere it is not
+        // yet allowed to act from. Still is not the same as ready.
+        var world = new FakeStepWorld { PlayerPosition = new Vector3(0, 50, 4) };
+        var executor = new StepExecutor(world);
+        executor.Start(Path(
+            Step(StepVerb.MoveTo, new PathPoint(0, 50, 0)),
+            Step(StepVerb.MoveTo, new PathPoint(40, -60, -200))));
+
+        executor.Tick();
+        world.IsMoving = true;
+        world.PlayerPosition = new Vector3(0, -60, -150);
+        world.IsReady = false;
+        executor.Tick();
+        world.IsMoving = false;
+
+        world.Advance(1);
+        executor.Tick();
+        Assert.Equal(0, executor.CurrentStepIndex);
+
+        world.IsReady = true;
+        executor.Tick();
+        Assert.Equal(1, executor.CurrentStepIndex);
+    }
+
+    [Fact]
+    public void Walking_away_from_a_waypoint_on_its_own_level_is_not_being_carried_past_it()
+    {
+        // A route can pass close to its waypoint before it reaches it — the far side of a wall,
+        // the turn of a stair. Only a drop reads as a crossing; anything else is still a walk.
+        var world = new FakeStepWorld { PlayerPosition = new Vector3(14, 0, 0) };
+        var executor = new StepExecutor(world);
+        executor.Start(Path(
+            Step(StepVerb.MoveTo, new PathPoint(10, 0, 0)),
+            Step(StepVerb.MoveTo, new PathPoint(200, 0, 0))));
+
+        executor.Tick();
+        world.IsMoving = true;
+        var stopsBefore = world.StopMovingCalls;
+
+        world.PlayerPosition = new Vector3(50, -6, 0);
+        world.Advance(0.5);
+        executor.Tick();
+        world.Advance(0.5);
+        executor.Tick();
+
+        Assert.Equal(0, executor.CurrentStepIndex);
+        Assert.Equal(stopsBefore, world.StopMovingCalls);
+        Assert.DoesNotContain(world.Logs, l => l.Contains("carried"));
+    }
+
+    [Fact]
+    public void An_auto_run_whose_crossing_has_already_happened_is_not_run()
+    {
+        // An auto-run exists to make the crossing. Taken down the slide on the way to its own
+        // waypoint, holding forward for its three seconds at the bottom is a run in whatever
+        // direction the character happens to be facing.
+        var world = new FakeStepWorld { PlayerPosition = new Vector3(0, 50, 4) };
+        var executor = new StepExecutor(world);
+        executor.Start(Path(
+            Step(StepVerb.AutoMoveFor, new PathPoint(0, 50, 0), "3000"),
+            Step(StepVerb.Wait, arguments: "60000")));
+
+        executor.Tick();
+        world.IsMoving = true;
+        world.PlayerPosition = new Vector3(0, 20, -30);
+        executor.Tick();
+        world.IsMoving = false;
+
+        world.Advance(0.5);
+        executor.Tick();
+
+        Assert.Equal(1, executor.CurrentStepIndex);
+        Assert.Empty(world.ForwardMovement);
+    }
+
+    [Fact]
     public void A_pack_fighting_us_out_of_reach_is_closed_on()
     {
         // The Ghimlyt Dark: packs drop in around the party at range, nothing steers the character
