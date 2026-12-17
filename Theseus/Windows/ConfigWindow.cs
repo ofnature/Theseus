@@ -391,19 +391,6 @@ public sealed class ConfigWindow : Window
             ImGui.Unindent(20f);
         }
 
-        var leave = _config.LeaveWhenComplete;
-        if (ImGui.Checkbox("Leave the duty when it is cleared", ref leave))
-        {
-            _config.LeaveWhenComplete = leave;
-            _save();
-        }
-
-        TheseusTheme.HelpMarker(
-            "Waits a few seconds for loot, then leaves. Turn off while proving a route so the run " +
-            "stops inside and waits for you. Only for runs you start yourself: a run another " +
-            "plugin asked for — a SealBreaker farm, an Odysseus quest — always leaves, since it " +
-            "is waiting for the character outside. Either way, only a duty Theseus ran is left.");
-
         var limit = _config.RunLimit;
         if (ImGui.InputInt("Run limit", ref limit))
         {

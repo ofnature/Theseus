@@ -26,12 +26,6 @@ public sealed class TheseusConfig : IPluginConfiguration
     // ── Run ──
 
     /// <summary>
-    /// Leave the instance once the duty is cleared. Off means the run stops inside and waits for
-    /// you, which is what you want while a route is still being proven.
-    /// </summary>
-    public bool LeaveWhenComplete { get; set; } = true;
-
-    /// <summary>
     /// Run as the character's role, decided at the start of each run.
     ///
     /// <para>

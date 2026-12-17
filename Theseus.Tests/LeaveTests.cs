@@ -47,23 +47,8 @@ public class LeaveTests
     {
         // Asked once and never again, a leave the game swallowed left the character standing in a
         // cleared dungeon with "Leaving the duty." on its status line for as long as nobody looked.
-        Assert.Equal(RunController.LeaveStep.Ask, RunController.NextLeaveStep(leaveWhenComplete: true, canLeave: true, asked: 0));
-        Assert.Equal(RunController.LeaveStep.Ask, RunController.NextLeaveStep(leaveWhenComplete: true, canLeave: true, asked: 1));
-    }
-
-    [Fact]
-    public void A_run_another_plugin_asked_for_leaves_whatever_the_setting_says()
-    {
-        // A seal farm in Mistwake, two characters: one left after the chest, the other stood there.
-        // The farm waits for the character outside, so a setting left off stranded it for good.
-        Assert.True(RunController.LeaveWanted(leaveWhenComplete: false, startedByPlugin: true));
-        Assert.True(RunController.LeaveWanted(leaveWhenComplete: true, startedByPlugin: false));
-    }
-
-    [Fact]
-    public void A_run_the_player_started_stays_in_when_the_setting_is_off()
-    {
-        Assert.False(RunController.LeaveWanted(leaveWhenComplete: false, startedByPlugin: false));
+        Assert.Equal(RunController.LeaveStep.Ask, RunController.NextLeaveStep(canLeave: true, asked: 0));
+        Assert.Equal(RunController.LeaveStep.Ask, RunController.NextLeaveStep(canLeave: true, asked: 1));
     }
 
     [Fact]
@@ -71,15 +56,12 @@ public class LeaveTests
     {
         Assert.Equal(
             RunController.LeaveStep.GivenUp,
-            RunController.NextLeaveStep(leaveWhenComplete: true, canLeave: true, asked: RunController.MaxLeaveAttempts));
+            RunController.NextLeaveStep(canLeave: true, asked: RunController.MaxLeaveAttempts));
     }
 
     [Fact]
-    public void A_character_kept_in_by_its_own_setting_is_told_apart_from_one_the_game_is_holding()
+    public void A_character_the_game_is_holding_waits_rather_than_asks()
     {
-        // Two characters in one cleared dungeon, one gone and one standing there: which of the two
-        // reasons it is has to be something the log says, not something to work out.
-        Assert.Equal(RunController.LeaveStep.HeldBySetting, RunController.NextLeaveStep(leaveWhenComplete: false, canLeave: true, asked: 0));
-        Assert.Equal(RunController.LeaveStep.HeldByGame, RunController.NextLeaveStep(leaveWhenComplete: true, canLeave: false, asked: 0));
+        Assert.Equal(RunController.LeaveStep.HeldByGame, RunController.NextLeaveStep(canLeave: false, asked: 0));
     }
 }

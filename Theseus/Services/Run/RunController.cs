@@ -1137,8 +1137,7 @@ public sealed class RunController : IDisposable
         if (!MayLeave(_lifecycle.Phase, _lifecycle.RunKey, _droveKey))
             return;
 
-        var step = NextLeaveStep(
-            LeaveWanted(_config.LeaveWhenComplete, StartedByPlugin), _world.CanLeaveDuty, _leaveAsked);
+        var step = NextLeaveStep(_world.CanLeaveDuty, _leaveAsked);
         if (step != LeaveStep.Ask)
         {
             // Said once per reason. A character standing in a cleared dungeon is otherwise
@@ -1147,13 +1146,9 @@ public sealed class RunController : IDisposable
                 return;
 
             _leaveHeld = step;
-            Status = step switch
-            {
-                LeaveStep.HeldBySetting =>
-                    "Duty complete — staying in: \"Leave the duty when it is cleared\" is off on this character.",
-                LeaveStep.HeldByGame => "Duty complete — the game will not let the character leave yet.",
-                _ => $"Asked to leave {MaxLeaveAttempts} times and the character is still inside — leave by hand.",
-            };
+            Status = step == LeaveStep.HeldByGame
+                ? "Duty complete — the game will not let the character leave yet."
+                : $"Asked to leave {MaxLeaveAttempts} times and the character is still inside — leave by hand.";
             _log(Status);
             return;
         }
@@ -1173,9 +1168,6 @@ public sealed class RunController : IDisposable
         /// <summary>Ask the game to leave.</summary>
         Ask,
 
-        /// <summary>The character's own setting keeps it in.</summary>
-        HeldBySetting,
-
         /// <summary>The game says leaving is not possible right now.</summary>
         HeldByGame,
 
@@ -1184,23 +1176,18 @@ public sealed class RunController : IDisposable
     }
 
     /// <summary>
-    /// Whether a cleared duty Theseus drove is to be walked out of.
+    /// What to do about leaving a cleared duty Theseus drove, each time the question comes up.
     ///
     /// <para>
-    /// The setting is the player's, for runs the player starts — staying in is how a route gets
-    /// looked over. A run another plugin asked for is different: SealBreaker's farm waits for the
-    /// character to be outside before it does anything else, so a character whose setting happened
-    /// to be off stood in the cleared dungeon for good while the rest of its party left and
-    /// queued. Whoever asked for the run is owed the way out as well.
+    /// There is no setting in this. There was one, per character, and it was the whole of two
+    /// reports in one afternoon: a seal farm's second character standing in a cleared Mistwake
+    /// while the first left and queued, and a character that cleared it alone and stood at the
+    /// chest. Which characters had it off was not something anybody remembered. A duty Theseus ran
+    /// and the game calls cleared is left; one it did not run is never touched.
     /// </para>
     /// </summary>
-    internal static bool LeaveWanted(bool leaveWhenComplete, bool startedByPlugin)
-        => leaveWhenComplete || startedByPlugin;
-
-    /// <summary>What to do about leaving a cleared duty Theseus drove, each time the question comes up.</summary>
-    internal static LeaveStep NextLeaveStep(bool leaveWhenComplete, bool canLeave, int asked)
-        => !leaveWhenComplete ? LeaveStep.HeldBySetting
-            : asked >= MaxLeaveAttempts ? LeaveStep.GivenUp
+    internal static LeaveStep NextLeaveStep(bool canLeave, int asked)
+        => asked >= MaxLeaveAttempts ? LeaveStep.GivenUp
             : !canLeave ? LeaveStep.HeldByGame
             : LeaveStep.Ask;
 
