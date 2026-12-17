@@ -201,6 +201,8 @@ public sealed unsafe class GameStepWorld : IStepWorld
            && !_condition[ConditionFlag.BetweenAreas51]
            && !_condition[ConditionFlag.Occupied]
            && !_condition[ConditionFlag.OccupiedInCutSceneEvent]
+           && !_condition[ConditionFlag.WatchingCutscene]
+           && !_condition[ConditionFlag.WatchingCutscene78]
            && !_condition[ConditionFlag.Casting]
            && !_condition[ConditionFlag.Unconscious];
 

@@ -291,7 +291,8 @@ public sealed class TheseusPlugin : IDalamudPlugin
                 tuning: null,
                 () => _config.LootChests,
                 () => _config.LootChests && !_config.LootBossChestsOnly,
-                objectiveReader.Read),
+                objectiveReader.Read,
+                () => _dutyLifecycle.Phase == DutyPhase.Completed),
             new DutyEntry(_dutyEntryWorld, () => _config.TrustParty),
             world, Framework, message => Log.Information(message),
             // The catalog holds dungeons only, so membership is the "may auto-start here" test.

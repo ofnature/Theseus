@@ -304,6 +304,7 @@ public sealed class StepExecutor
     private readonly Func<bool> _lootBossChests;
     private readonly Func<bool> _lootRouteChests;
     private readonly Func<DutyObjectiveSnapshot> _objectives;
+    private readonly Func<bool> _dutyCleared;
 
     private ThreadPath? _path;
     private int _index;
@@ -387,7 +388,8 @@ public sealed class StepExecutor
         Func<StepTuning>? tuning = null,
         Func<bool>? lootBossChests = null,
         Func<bool>? lootRouteChests = null,
-        Func<DutyObjectiveSnapshot>? objectives = null)
+        Func<DutyObjectiveSnapshot>? objectives = null,
+        Func<bool>? dutyCleared = null)
     {
         _world = world;
         _wallToWall = wallToWall ?? (() => false);
@@ -395,6 +397,7 @@ public sealed class StepExecutor
         _lootBossChests = lootBossChests ?? (() => true);
         _lootRouteChests = lootRouteChests ?? (() => true);
         _objectives = objectives ?? (() => DutyObjectiveSnapshot.Unavailable);
+        _dutyCleared = dutyCleared ?? (() => false);
     }
 
     public ExecutorStatus Status { get; private set; } = ExecutorStatus.Idle;
@@ -1035,6 +1038,11 @@ public sealed class StepExecutor
         if (_bossEngaged)
             return EncounterOver() && LootBossRoom();
 
+        // A cleared duty has no fight left in it. The Porta Decumana's route marks its second phase
+        // as a second boss, and the first Boss step has already seen both.
+        if (_dutyCleared())
+            return true;
+
         // Nothing pulls a boss on its own. Trash aggroes on proximity and the rotation fights back,
         // but a boss sits there — and so does the run, waiting for a module that cannot start.
         // Field-confirmed: giving the rotation a target is the whole pull. It engages immediately,
@@ -1210,19 +1218,30 @@ public sealed class StepExecutor
     /// objectives fall back to the old timing-only behaviour, and an objective that never ticks is
     /// bounded by <see cref="PhaseGrace"/> so a boss the game does not count cannot stall the run.
     /// </para>
+    ///
+    /// <para>
+    /// A duty that answers and lists no objectives at all is the never-ticking case, not the
+    /// unreadable one. The Porta Decumana is that: every run of 2026-12-17 walked off ten seconds
+    /// into the cutscene between its phases. What ends a fight there is the duty being cleared.
+    /// </para>
     /// </summary>
     private bool EncounterOver()
     {
+        if (_dutyCleared())
+            return true;
+
+        var listsNothing = _objectivesAtPull is { Available: true, TotalCount: 0 };
         switch (EncounterClassifier.Classify(_objectivesAtPull, _objectives()))
         {
             case EncounterOutcome.Cleared:
-            case EncounterOutcome.Unknown:
+            case EncounterOutcome.Unknown when !listsNothing:
                 return true;
         }
 
         // Nothing gained. A wipe reads exactly like a phase break, and a dead character must not
         // run the phase clock down while waiting for a raise — the fight resumes when it resumes.
-        if (_world.IsDead)
+        // Nor must a cutscene: the one between the Ultima Weapon's phases runs for 4m43s.
+        if (_world.IsDead || !_world.IsReady)
         {
             _moduleEndedUtc = DateTime.MinValue;
             return false;
@@ -1238,6 +1257,13 @@ public sealed class StepExecutor
                 _phaseWaitLogged = true;
                 _world.Log($"Step {_index}: boss module ended with the objective unchanged — " +
                            "waiting for the next phase.");
+            }
+
+            // The next phase, and the same boss after a wipe, want pulling like the first did.
+            if (_world.UtcNow - _lastPullAttemptUtc >= PullRetryInterval)
+            {
+                _lastPullAttemptUtc = _world.UtcNow;
+                _world.AttackNearestWithin(BossPullRadius);
             }
 
             return false;

@@ -865,6 +865,145 @@ public class StepExecutorTests
         Assert.Equal(0, executor.CurrentStepIndex);
     }
 
+    /// <summary>
+    /// What The Porta Decumana publishes: a director that answers, and not one objective in it.
+    /// </summary>
+    private static DutyObjectiveSnapshot NoObjectives()
+        => DutyObjectiveSnapshot.From([], ObjectiveSource.Director);
+
+    /// <summary>The Porta Decumana as it is laid out: a boss, then a walk into an arena 1,100 yalms away.</summary>
+    private static (StepExecutor Executor, FakeStepWorld World) PhaseOneUnderWay(Func<bool>? dutyCleared = null)
+    {
+        var world = new FakeStepWorld { PlayerPosition = Vector3.Zero };
+        var executor = new StepExecutor(
+            world, lootBossChests: () => true, objectives: NoObjectives, dutyCleared: dutyCleared);
+        executor.Start(Path(Step(StepVerb.Boss), Step(StepVerb.Wait, new PathPoint(50, 0, 1100), "1000")));
+
+        executor.Tick();
+        world.BossModuleActive = true;
+        world.InCombat = true;
+        executor.Tick();
+        return (executor, world);
+    }
+
+    [Fact]
+    public void A_trial_with_no_objectives_waits_out_the_cutscene_between_its_phases()
+    {
+        // Thirty-five runs in one day. The trial publishes no objectives, so there was nothing to
+        // say phase one was not the end; the step gave up ten seconds into a cutscene of nearly
+        // five minutes and faulted trying to walk to the second arena from inside it.
+        var (executor, world) = PhaseOneUnderWay();
+
+        world.BossModuleActive = false;
+        world.InCombat = false;
+        world.IsReady = false;
+        for (var i = 0; i < 283; i++)
+        {
+            executor.Tick();
+            world.Advance(1);
+        }
+
+        // Handed back, with ten seconds and more before anybody is in combat again.
+        world.IsReady = true;
+        for (var i = 0; i < 20; i++)
+        {
+            executor.Tick();
+            world.Advance(1);
+        }
+
+        Assert.Equal(ExecutorStatus.Running, executor.Status);
+        Assert.Equal(0, executor.CurrentStepIndex);
+        Assert.Empty(world.MoveRequests);
+    }
+
+    [Fact]
+    public void A_wiped_trial_with_no_objectives_is_pulled_again_rather_than_walked_away_from()
+    {
+        var (executor, world) = PhaseOneUnderWay();
+
+        world.BossModuleActive = false;
+        world.InCombat = false;
+        world.IsDead = true;
+        world.IsReady = false;
+        executor.Tick();
+        world.Advance(3);
+
+        world.IsDead = false;
+        world.IsReady = true;
+        world.EnemiesInRange = 1;
+        for (var i = 0; i < 15; i++)
+        {
+            executor.Tick();
+            world.Advance(1);
+        }
+
+        Assert.Equal(0, world.EnemiesInRange); // pointed at the boss again
+        Assert.Equal(0, executor.CurrentStepIndex);
+        Assert.Empty(world.MoveRequests);
+    }
+
+    [Fact]
+    public void A_cleared_duty_ends_the_boss_step_without_waiting_for_another_phase()
+    {
+        var cleared = false;
+        var (executor, world) = PhaseOneUnderWay(() => cleared);
+
+        world.BossModuleActive = false;
+        world.InCombat = false;
+        cleared = true;
+        world.Coffers[9] = new Vector3(1, 0, 0);
+        for (var i = 0; i < 15 && executor.CurrentStepIndex == 0; i++)
+        {
+            executor.Tick();
+            world.Advance(1);
+        }
+
+        Assert.Equal([9ul], world.OpenedCofferIds);
+        Assert.Equal(1, executor.CurrentStepIndex);
+    }
+
+    [Fact]
+    public void A_boss_step_reached_after_the_duty_is_cleared_has_nothing_to_wait_for()
+    {
+        // The route's second Boss marker is the phase the first one already fought.
+        var world = new FakeStepWorld { PlayerPosition = Vector3.Zero, EnemiesInRange = 100 };
+        var executor = new StepExecutor(world, objectives: NoObjectives, dutyCleared: () => true);
+        executor.Start(Path(Step(StepVerb.Boss)));
+
+        for (var i = 0; i < 3; i++)
+        {
+            executor.Tick();
+            world.Advance(1);
+        }
+
+        Assert.Equal(ExecutorStatus.Finished, executor.Status);
+    }
+
+    [Fact]
+    public void A_cutscene_does_not_run_the_phase_clock_down()
+    {
+        var world = new FakeStepWorld { PlayerPosition = Vector3.Zero };
+        var executor = new StepExecutor(world, lootBossChests: () => true, objectives: () => BossObjective(0));
+        executor.Start(Path(Step(StepVerb.Boss)));
+
+        executor.Tick();
+        world.BossModuleActive = true;
+        world.InCombat = true;
+        executor.Tick();
+        world.BossModuleActive = false;
+        world.InCombat = false;
+        world.IsReady = false;
+
+        for (var i = 0; i < 283; i++)
+        {
+            executor.Tick();
+            world.Advance(1);
+        }
+
+        Assert.Equal(ExecutorStatus.Running, executor.Status);
+        Assert.Equal(0, executor.CurrentStepIndex);
+    }
+
     [Fact]
     public void A_chest_that_appears_a_moment_after_the_kill_is_still_taken()
     {
